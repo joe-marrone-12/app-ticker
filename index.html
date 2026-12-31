@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Stock ticker</title>
+<meta name="claude:search" content="A personal stock dashboard: a watchlist sidebar, a price history chart with range buttons, a spotlight card for the chosen stock and a table comparing every stock, in a light, purple-accented style. Add or remove stocks by symbol. It saves a new price each day it is opened. Plain-language explanations for beginners. Prices come through the viewer's Finnhub connector.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#f8f7fb;--panel:#fff;--ink:#1d1b26;--dim:#656175;--line:#e6e3ee;--main:#6254b5;--tint:#ece9f8;--err:#b3261e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color-scheme:light;background:var(--bg);color:var(--ink);font:16px/1.5 'DM Sans',system-ui,sans-serif;display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:24px 14px}
+main{padding:28px clamp(16px,3vw,40px) 56px;max-width:1240px;display:grid;gap:16px;align-content:start}
+h1{font-size:20px;line-height:1.2;margin:0}h2{font-size:32px;line-height:1.1;margin:0;font-weight:600}h3{font-size:17px;line-height:1.3;margin:0;font-weight:600}
+p{margin:4px 0;max-width:68ch}small,.dim,th{color:var(--dim);font-size:14px;font-weight:400}.err{color:var(--err);font-weight:600}
+input,button{font:inherit;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:8px 12px}
+button{cursor:pointer;font-weight:500}:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:20px 6px}label{grid-column:1/-1;font-size:14px;font-weight:500}form button{background:var(--main);color:#fff;border-color:var(--main)}
+aside h3{margin:24px 6px 8px;font-size:14px;color:var(--dim);display:flex;justify-content:space-between}
+#list button{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:0 10px;align-items:center;width:100%;text-align:left;border-color:transparent;padding:8px 6px;background:none}
+#list button[aria-pressed=true]{background:var(--tint)}#list small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{display:grid;place-items:center;width:36px;height:36px;border-radius:9px;background:var(--tint);color:var(--main);font-weight:600}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}
+#stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}#stats b{display:block;font-size:24px;line-height:1.3;font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+.top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:start}
+#ranges{display:flex;background:var(--bg);border-radius:10px;padding:3px}#ranges button{border-color:transparent;background:none}#ranges button[aria-pressed=true]{background:var(--panel);border-color:var(--line)}
+svg{display:block;width:100%;height:260px;margin-top:12px;touch-action:pan-y}svg text{fill:var(--dim);font-size:13px}.grid{stroke:var(--line)}
+.path{fill:none;stroke:var(--main);stroke-width:2;stroke-linejoin:round}.dot{fill:var(--main);stroke:var(--panel);stroke-width:2}
+#read{min-height:3em}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}dt{color:var(--dim);font-size:14px}dd{margin:0;font-size:18px;font-weight:600}
+.scroll{overflow-x:auto;margin-top:12px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:10px 12px 10px 0;border-top:1px solid var(--line);text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:var(--panel)}td:last-child{padding-right:0}
+@media(max-width:1100px){#stats{grid-template-columns:1fr 1fr}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){body{display:block}aside{border-right:0;border-bottom:1px solid var(--line)}#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:4px}#list .badge{display:none}#list button{grid-template-columns:minmax(0,1fr) auto}}
+</style></head><body>
+<aside><h1>Stock ticker</h1><small>Your watchlist</small>
+<form id="addForm"><label for="sym">Add a stock by its symbol</label><input id="sym" placeholder="Such as DIS" maxlength="10" pattern="[A-Za-z][A-Za-z.\-]*" autocomplete="off" required><button>Add</button></form>
+<h3>Watchlist <span id="count"></span></h3><div id="list"></div></aside>
+<main>
+<header><h2 id="name"></h2><p id="status" role="status"></p><p id="note" class="err"></p><button id="retry" hidden>Try again</button></header>
+<section id="stats" aria-label="Key numbers"></section>
+<div class="two">
+<section class="card"><div class="top"><div><h3>Price history</h3><small>Known prices, joined by straight lines</small></div><div id="ranges" role="group" aria-label="Time range"></div></div>
+<svg id="chart" role="img"></svg><p id="read" class="dim"></p></section>
+<section class="card" id="spot"></section></div>
+<section class="card"><h3>Your stocks, side by side</h3><small>How much each price has changed. Choose a symbol to see its chart.</small>
+<div class="scroll"><table><thead><tr><th>Stock</th><th>Price</th><th>Day</th><th>1 week</th><th>13 weeks</th><th>52 weeks</th><th>Traded</th></tr></thead><tbody id="compare"></tbody></table></div></section>
+<section class="card"><h3>Prices on the chart</h3><small>Newest first</small><div class="scroll"><table><thead><tr><th>What it is</th><th>Price</th><th>Date</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section class="card"><h3>How to read this</h3>
+<p><b>The chart</b> shows only prices we know, one per dot. The ups and downs between dots are not shown. Each day you open this page, that day’s price is saved as a new dot.</p>
+<p><b>Day</b> compares the latest price with the last price of the previous trading day. A big move is news, but it doesn’t tell you whether a company is a good buy.</p>
+<p><b>The time</b> is when the shown price was traded. The US market is normally open 9:30 AM to 4 PM Eastern on weekdays, except holidays. Prices refresh about once a minute while this page is open.</p>
+<p class="dim">For learning, not advice. Check the price in Schwab before placing an order.</p></section>
+</main><script>{
+const $=i=>document.getElementById(i),SRV='Finnhub MCP',DAY=86400;
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const NAMES={SCHB:'Schwab U.S. Broad Market ETF',AAPL:'Apple',MSFT:'Microsoft',COST:'Costco',KO:'Coca-Cola',KHC:'Kraft Heinz'};
+const ABOUT={SCHB:'One share of this fund holds small pieces of thousands of US companies.',AAPL:'Makes iPhones and computers, and sells services.',MSFT:'Makes Windows and Office, and runs a large cloud computing business.',COST:'Runs membership warehouse stores.',KO:'Sells drinks worldwide.',KHC:'Makes Heinz ketchup, Kraft, Oscar Mayer and Philadelphia cream cheese.'};
+let sel=load('tickerSel',''),range='1Y',syms=load('tickerSyms',['SCHB','AAPL','MSFT','COST','KO']),quotes={},past={},saved={},msg='',busy=false,halt=false,mcp,db=null,listReady=false,savedReady=false,pending=0,width=0;
+const wrote={};
+const usd=n=>n.toLocaleString('en-US',{style:'currency',currency:'USD'});
+const et=o=>t=>new Date(t*1000).toLocaleString('en-US',{timeZone:'America/New_York',...o});
+const when=t=>et({month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})(t)+' ET',date=et({month:'short',day:'numeric',year:'numeric'});
+const dayKey=t=>new Date(t*1000).toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+const el=(t,text,cls)=>{const e=document.createElement(t);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+const sv=(t,a,text)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);if(text)e.textContent=text;return e};
+const WHY={needs_reauth:'Your Finnhub connection needs you to sign in again. Reconnect it in Claude under Settings, Connectors.',
+  server_not_connected:'Finnhub isn’t connected. Check it in Claude under Settings, Connectors.',
+  approval_required:'This page needs your permission to read prices from Finnhub. Press Try again and choose Allow.'};
+WHY.consent_required=WHY.not_in_manifest=WHY.approval_required;
+const STOP=['needs_reauth','server_not_connected','server_not_found','selection_required','approval_required','consent_required','not_in_manifest','blocked_by_policy','not_granted','capability_disabled','capability_removed','held_export'];
+async function one(s){
+  try{
+    const q=(await mcp.callTool(SRV,'quote',{symbol:s},{cache:false})).payload;
+    if(typeof q?.c!=='number')throw Error('Unexpected answer');
+    quotes[s]=q;
+  }catch(e){
+    msg=WHY[e?.code]||'Finnhub didn’t send every price. The page will try again in a minute.';
+    if(STOP.includes(e?.code)){halt=true;if(!WHY[e.code])msg='Prices aren’t available on this page right now.'}
+    quotes[s]=!halt&&quotes[s]?.c?{...quotes[s],old:true}:{err:'Not available right now.'};
+  }
+}
+async function getPast(s){
+  try{
+    const r=(await mcp.callTool(SRV,'basic_financials',{symbol:s,metric:'price'},{cache:{staleTime:12*36e5,gcTime:24*36e5}})).payload,m=(r?.data??r)?.metric;
+    if(!m)throw Error('Unexpected answer');
+    past[s]={m,at:Date.now()};
+  }catch{past[s]={err:true,at:Date.now()}}
+}
+// Every price we know, oldest first: worked back from Finnhub's returns, its 52-week high and low, days saved here, and now.
+function known(s){
+  const q=quotes[s],m=past[s]?.m,out=[];
+  if(!q?.c)return out;
+  const back=(days,r,label)=>{if(typeof r==='number'&&r>-100)out.push({t:q.t-days*DAY,p:q.c/(1+r/100),label,about:true})};
+  if(m){
+    back(364,m['52WeekPriceReturnDaily'],'About 52 weeks ago');back(182,m['26WeekPriceReturnDaily'],'About 26 weeks ago');back(91,m['13WeekPriceReturnDaily'],'About 13 weeks ago');back(7,m['5DayPriceReturnDaily'],'About a week ago');
+    for(const [k,label] of [['52WeekHigh','52-week high'],['52WeekLow','52-week low']]){const t=Date.parse(m[k+'Date']+'T20:00:00Z')/1000;if(m[k]>0&&t)out.push({t,p:m[k],label})}
+  }
+  for(const [k,v] of Object.entries(saved[s]||{}))if(Array.isArray(v)&&v[1]>0&&k<dayKey(q.t)&&v[0]>q.t-366*DAY)out.push({t:v[0],p:v[1],label:'Saved by this page'});
+  out.push({t:q.t,p:q.c,label:'Latest'});
+  return out.filter(d=>d.t<=q.t).sort((a,b)=>a.t-b.t);
+}
+const say=d=>d.label+': '+(d.about?'about ':'')+usd(d.p)+(d.about?'':', '+date(d.t));
+const RANGES=[['1M',31],['3M',92],['1Y',366]];
+const pc=n=>typeof n==='number'?(n>0?'▲ ':n<0?'▼ ':'')+Math.abs(n).toFixed(2)+'%':'—';
+let base='';
+function chart(){
+  const g=$('chart'),out=$('read'),q=quotes[sel],W=g.clientWidth;
+  const k=q?.c?known(sel).filter(d=>d.t>=q.t-RANGES.find(r=>r[0]===range)[1]*DAY):[];
+  g.replaceChildren();g.onpointermove=g.onpointerdown=g.onpointerleave=null;
+  g.style.display=k.length<2?'none':'';
+  if(k.length<2){out.textContent=!q?.c?'':!past[sel]?'Getting past prices…':'Not enough known prices for this range yet. The page saves one each day you open it.';return}
+  if(!W)return;
+  const H=260,lo=Math.min(...k.map(d=>d.p)),hi=Math.max(...k.map(d=>d.p)),a=k[0].t,z=k.at(-1).t;
+  const raw=(hi-lo||hi*.02)/3,mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].find(n=>n*mag>=raw)*mag,y0=Math.floor(lo/step)*step,y1=Math.max(Math.ceil(hi/step)*step,y0+step);
+  const L=66,R=W-10,T=12,B=H-28,x=t=>L+(t-a)/(z-a||1)*(R-L),y=p=>B-(p-y0)/(y1-y0)*(B-T);
+  for(let i=0;i<=Math.round((y1-y0)/step);i++){const v=y0+i*step;g.append(sv('line',{x1:L,x2:R,y1:y(v),y2:y(v),class:'grid'}),sv('text',{x:L-8,y:y(v)+4,'text-anchor':'end'},'$'+v.toFixed(step<1?2:0)))}
+  const line=k.map(d=>x(d.t)+','+y(d.p)).join(' '),grad=sv('linearGradient',{id:'fade',x2:0,y2:1});
+  grad.append(sv('stop',{offset:0,'stop-color':'#6254b5','stop-opacity':.2}),sv('stop',{offset:1,'stop-color':'#6254b5','stop-opacity':0}));
+  g.append(grad,sv('polygon',{points:L+','+B+' '+line+' '+R+','+B,fill:'url(#fade)'}),sv('polyline',{points:line,class:'path'}));
+  k.forEach((d,i)=>g.append(sv('circle',{cx:x(d.t),cy:y(d.p),r:i===k.length-1?6:4,class:'dot'})));
+  g.append(sv('text',{x:L,y:H-6},date(a)),sv('text',{x:R,y:H-6,'text-anchor':'end'},date(z)));
+  const pct=(k.at(-1).p/k[0].p-1)*100;
+  base=(pct>=0?'Up':'Down')+' about '+Math.abs(pct).toFixed(1)+'% since '+date(a)+'. Point at a dot for its price.';
+  g.setAttribute('aria-label',sel+' price chart. '+base.split('. ')[0]+'. The prices are listed in a table below.');out.textContent=base;
+  const pick=sv('circle',{r:8,class:'dot',visibility:'hidden'});g.append(pick);
+  g.onpointermove=g.onpointerdown=e=>{const px=e.clientX-g.getBoundingClientRect().left,d=k.reduce((m,c)=>Math.abs(x(c.t)-px)<Math.abs(x(m.t)-px)?c:m);
+    pick.setAttribute('cx',x(d.t));pick.setAttribute('cy',y(d.p));pick.setAttribute('visibility','visible');out.textContent=say(d)};
+  g.onpointerleave=()=>{pick.setAttribute('visibility','hidden');out.textContent=base};
+}
+function age(q){
+  const m=Math.round((Date.now()/1000-q.t)/60);
+  return 'Traded '+when(q.t)+(q.old?' · could not refresh, may be out of date':m<15?' · '+Math.max(m,0)+' min ago':'');
+}
+const tr=cells=>{const r=el('tr');cells.forEach(c=>{const d=el('td');d.append(c);r.append(d)});return r};
+const pickStock=(s,id)=>{const b=el('button',s);b.id=id+s;b.onclick=()=>{sel=s;save('tickerSel',s);draw()};return b};
+const loading=s=>quotes[s]?.err||(quotes[s]?'No price found. Check the symbol.':'Loading…');
+function draw(){
+  if(!syms.includes(sel))sel=syms[0];
+  const focus=document.activeElement?.id,q=quotes[sel],m=past[sel]?.m;
+  $('retry').hidden=!halt;$('status').className=msg?'err':'dim';
+  $('status').textContent=msg||(!syms.length?'Your watchlist is empty. Add a stock by its symbol.':q?.c?'':loading(sel));
+  $('name').textContent=!sel?'Stock ticker':NAMES[sel]?NAMES[sel]+' ('+sel+')':sel;$('count').textContent=syms.length;
+  $('list').replaceChildren(...syms.map(s=>{
+    const p=quotes[s],b=pickStock(s,'pick-'),n=el('span'),v=el('span','','num');b.textContent='';b.setAttribute('aria-pressed',s===sel);
+    n.append(el('b',s),el('small',NAMES[s]||''));if(p?.c)v.append(el('b',usd(p.c)),el('small',pc(p.dp)));else v.append(el('small',p?'No price':'…'));
+    b.append(el('span',s[0],'badge'),n,v);return b}));
+  $('stats').replaceChildren(...[['Latest price',q?.c&&usd(q.c),q?.c?age(q):''],['Day change',q?.c&&q.d!=null&&(q.d>0?'▲ ':q.d<0?'▼ ':'')+usd(Math.abs(q.d)),q?.c?pc(q.dp)+' from previous close':''],
+    ['52-week high',m?.['52WeekHigh']>0&&usd(Math.max(m['52WeekHigh'],q?.h||0)),'Highest price in a year'],['52-week low',m?.['52WeekLow']>0&&usd(Math.min(m['52WeekLow'],q?.l||Infinity)),'Lowest price in a year']]
+    .map(([a,v,c])=>{const d=el('div','','card');d.append(el('small',a),el('b',v||'—'),el('small',c));return d}));
+  $('ranges').replaceChildren(...RANGES.map(([r])=>{const b=el('button',r);b.id='range-'+r;b.setAttribute('aria-pressed',r===range);b.onclick=()=>{range=r;draw()};return b}));
+  const sp=[el('h3','Stock spotlight')];
+  if(sel){
+    if(ABOUT[sel])sp.push(el('p',ABOUT[sel],'dim'));
+    if(q?.c){const l=el('dl');[['Open',q.o],['Previous close',q.pc],['High that day',q.h],['Low that day',q.l]].forEach(([a,v])=>{const d=el('div');d.append(el('dt',a),el('dd',usd(v)));l.append(d)});sp.push(l,el('p','Open is the first price of that trading day. Previous close is the last price of the trading day before.','dim'))}
+    const x=el('button','Remove '+sel);x.id='remove';x.onclick=()=>{if(change(syms.filter(y=>y!==sel)))draw()};sp.push(x);
+  }
+  $('spot').replaceChildren(...sp);
+  $('compare').replaceChildren(...syms.map(s=>{const p=quotes[s],o=past[s]?.m||{};return tr([pickStock(s,'row-'),p?.c?usd(p.c):'—',pc(p?.dp),pc(o['5DayPriceReturnDaily']),pc(o['13WeekPriceReturnDaily']),pc(o['52WeekPriceReturnDaily']),p?.c?when(p.t)+(p.old?' (not refreshed)':''):'—'])}));
+  $('rows').replaceChildren(...(sel?known(sel):[]).reverse().map(d=>tr([d.label,usd(d.p),(d.about?'about ':'')+date(d.t)])));
+  chart();
+  if(focus&&document.activeElement?.id!==focus)$(focus)?.focus({preventScroll:true});
+}
+// The list is only written once the saved copy has been read, so a slow load can't wipe it.
+function change(next){
+  if(db&&!listReady){$('note').textContent='Your saved watchlist is still loading. Try again in a moment.';return false}
+  syms=next;save('tickerSyms',syms);
+  if(db){pending++;change.last=(change.last||Promise.resolve()).then(()=>db.doc('app/list').set({syms:next})).then(()=>{$('note').textContent=''},()=>{$('note').textContent='That change could not be saved. It may be gone next time.'}).finally(()=>{pending--})}
+  return true;
+}
+async function record(){
+  if(!savedReady)return;
+  for(const s of syms){
+    const q=quotes[s];if(!q?.c||q.old)continue;
+    const k=dayKey(q.t),had=saved[s]?.[k];
+    if(had&&(had[1]===q.c&&had[0]===q.t||Date.now()-(wrote[s]||0)<6e5))continue;
+    wrote[s]=Date.now();
+    const ref=db.doc('history/'+s),points={[k]:[q.t,q.c]};
+    try{await(saved[s]?ref.update({points}):ref.set({points}));saved[s]={...saved[s],...points}}catch{$('note').textContent='Today’s prices could not be saved to your charts.'}
+  }
+}
+async function refresh(){
+  if(!mcp||busy||halt)return;busy=true;msg='';
+  const [first,...rest]=syms;  // first one alone, so Claude asks for permission only once
+  if(first)await one(first);
+  if(halt)rest.forEach(s=>{quotes[s]={err:'Not available right now.'}});else await Promise.all(rest.map(one));
+  draw();
+  if(!halt)for(const s of [...syms])if(quotes[s]?.c&&(!past[s]||Date.now()-past[s].at>(past[s].err?36e5:432e5))){await getPast(s);draw()}
+  await record();busy=false;
+  if(!halt&&syms.some(s=>!quotes[s]))refresh();  // added while loading
+}
+$('retry').onclick=()=>{halt=false;msg='';quotes={};past={};draw();refresh()};
+$('addForm').onsubmit=e=>{e.preventDefault();const s=$('sym').value.trim().toUpperCase();
+  // shortcut: 25 stocks max, keeps to 60 requests a minute; raise with a paid Finnhub plan
+  if(syms.length>=25&&!syms.includes(s)){$('note').textContent='The list is full at 25 stocks. Remove one first.';return}
+  if(!syms.includes(s)&&!change([s,...syms]))return;
+  $('sym').value='';sel=s;save('tickerSel',s);draw();refresh()};
+setInterval(()=>{if(!document.hidden)refresh()},60000);
+const ro=new ResizeObserver(()=>{const w=$('read').clientWidth;if(w!==width){width=w;chart()}});ro.observe($('read'));
+const hot=window.claude?.hot;hot?.snapshot(()=>({sym:$('sym').value}));hot?.ready(d=>{if(d?.sym)$('sym').value=d.sym});
+busy=true;draw();
+const use=n=>Promise.resolve(window.claude?.use(n)).catch(()=>null);
+use('mcp').then(m=>{busy=false;mcp=m;
+  if(!m){syms.forEach(s=>{quotes[s]={err:'Not available right now.'}});msg='This page can only show prices when you open it in Claude while signed in.';return draw()}
+  refresh()});
+use('db').then(d=>{
+  if(!d)return;db=d;
+  const slow=setTimeout(()=>{$('note').textContent='Your saved watchlist can’t be reached yet. This list may be out of date.'},10000);
+  const fail=()=>{clearTimeout(slow);listReady=savedReady=false;$('note').textContent='Your saved watchlist can’t be reached. Reopen the page to change it.'};
+  db.doc('app/list').onSnapshot(n=>{
+    if(!n.metadata.fromCache){if(!listReady)$('note').textContent='';clearTimeout(slow);listReady=true}
+    const l=n.exists&&n.data().syms;if(pending||!Array.isArray(l)||l.join()===syms.join())return;
+    syms=[...l];save('tickerSyms',syms);draw();refresh()},fail);
+  db.collection('history').onSnapshot(n=>{
+    n.docs.forEach(h=>{saved[h.id]={...h.data().points}});
+    if(!n.metadata.fromCache&&!savedReady){savedReady=true;draw();if(!busy)record()}},fail);
+});
+}</script></body></html>
