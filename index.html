@@ -81,6 +81,14 @@ async function one(s){
     quotes[s]=!halt&&quotes[s]?.c?{...quotes[s],old:true}:{err:'Not available right now.'};
   }
 }
+// When Finnhub refuses a symbol, show the newest price saved in history/SYMBOL as {day:[time,price,day change]}.
+function useSaved(){
+  for(const s of syms){
+    const last=quotes[s]?.denied&&Object.entries(saved[s]||{}).filter(([,v])=>Array.isArray(v)&&v[1]>0).sort().at(-1)?.[1];
+    if(!last)continue;
+    const [t,c,d]=last;quotes[s]={denied:true,t,c,...(typeof d==='number'&&{d,dp:d/(c-d)*100})};
+  }
+}
 async function getPast(s){
   try{
     const r=(await mcp.callTool(SRV,'basic_financials',{symbol:s,metric:'price'},{cache:{staleTime:12*36e5,gcTime:24*36e5}})).payload,m=(r?.data??r)?.metric;
@@ -106,12 +114,12 @@ const RANGES=[['1M',31],['3M',92],['1Y',366]];
 const pc=n=>typeof n==='number'?(n>0?'▲ ':n<0?'▼ ':'')+Math.abs(n).toFixed(2)+'%':'—';
 let base='';
 function chart(){
-  const g=$('chart'),out=$('read'),q=quotes[sel],W=g.clientWidth;
+  const g=$('chart'),out=$('read'),q=quotes[sel];
   const k=q?.c?known(sel).filter(d=>d.t>=q.t-RANGES.find(r=>r[0]===range)[1]*DAY):[];
   g.replaceChildren();g.onpointermove=g.onpointerdown=g.onpointerleave=null;
   g.style.display=k.length<2?'none':'';
-  if(k.length<2){out.textContent=!q?.c?'':!past[sel]?'Getting past prices…':'Not enough known prices for this range yet. The page saves one each day you open it.';return}
-  if(!W)return;
+  if(k.length<2){out.textContent=!q?.c?'':!past[sel]&&!q.denied?'Getting past prices…':'Not enough known prices for this range yet. '+(q.denied?'The chart grows as new daily prices are saved.':'The page saves one each day you open it.');return}
+  const W=g.clientWidth;if(!W)return;  // measured after the chart is shown again
   const H=260,lo=Math.min(...k.map(d=>d.p)),hi=Math.max(...k.map(d=>d.p)),a=k[0].t,z=k.at(-1).t;
   const raw=(hi-lo||hi*.02)/3,mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].find(n=>n*mag>=raw)*mag,y0=Math.floor(lo/step)*step,y1=Math.max(Math.ceil(hi/step)*step,y0+step);
   const L=66,R=W-10,T=12,B=H-28,x=t=>L+(t-a)/(z-a||1)*(R-L),y=p=>B-(p-y0)/(y1-y0)*(B-T);
@@ -130,6 +138,7 @@ function chart(){
   g.onpointerleave=()=>{pick.setAttribute('visibility','hidden');out.textContent=base};
 }
 function age(q){
+  if(q.denied)return 'Price for '+date(q.t)+' · saved, not live';
   const m=Math.round((Date.now()/1000-q.t)/60);
   return 'Traded '+when(q.t)+(q.old?' · could not refresh, may be out of date':m<15?' · '+Math.max(m,0)+' min ago':'');
 }
@@ -137,7 +146,7 @@ const tr=cells=>{const r=el('tr');cells.forEach(c=>{const d=el('td');d.append(c)
 const pickStock=(s,id)=>{const b=el('button',s);b.id=id+s;b.onclick=()=>{sel=s;save('tickerSel',s);draw()};return b};
 const loading=s=>quotes[s]?.err||(quotes[s]?'No price found. Check the symbol.':'Loading…');
 function draw(){
-  if(!syms.includes(sel))sel=syms[0];
+  useSaved();if(!syms.includes(sel))sel=syms[0];
   const focus=document.activeElement?.id,q=quotes[sel],m=past[sel]?.m;
   $('retry').hidden=!halt;$('status').className=msg?'err':'dim';
   $('status').textContent=msg||(!syms.length?'Your watchlist is empty. Add a stock by its symbol.':q?.c?'':loading(sel));
@@ -146,18 +155,19 @@ function draw(){
     const p=quotes[s],b=pickStock(s,'pick-'),n=el('span'),v=el('span','','num');b.textContent='';b.setAttribute('aria-pressed',s===sel);
     n.append(el('b',s),el('small',NAMES[s]||''));if(p?.c)v.append(el('b',usd(p.c)),el('small',pc(p.dp)));else v.append(el('small',p?'No price':'…'));
     b.append(el('span',s[0],'badge'),n,v);return b}));
-  $('stats').replaceChildren(...[['Latest price',q?.c&&usd(q.c),q?.c?age(q):''],['Day change',q?.c&&q.d!=null&&(q.d>0?'▲ ':q.d<0?'▼ ':'')+usd(Math.abs(q.d)),q?.c?pc(q.dp)+' from previous close':''],
+  $('stats').replaceChildren(...[['Latest price',q?.c&&usd(q.c),q?.c?age(q):''],['Day change',q?.c&&q.d!=null&&(q.d>0?'▲ ':q.d<0?'▼ ':'')+usd(Math.abs(q.d)),q?.d!=null?pc(q.dp)+' from previous close':''],
     ['52-week high',m?.['52WeekHigh']>0&&usd(Math.max(m['52WeekHigh'],q?.h||0)),'Highest price in a year'],['52-week low',m?.['52WeekLow']>0&&usd(Math.min(m['52WeekLow'],q?.l||Infinity)),'Lowest price in a year']]
     .map(([a,v,c])=>{const d=el('div','','card');d.append(el('small',a),el('b',v||'—'),el('small',c));return d}));
   $('ranges').replaceChildren(...RANGES.map(([r])=>{const b=el('button',r);b.id='range-'+r;b.setAttribute('aria-pressed',r===range);b.onclick=()=>{range=r;draw()};return b}));
   const sp=[el('h3','Stock spotlight')];
   if(sel){
     if(ABOUT[sel])sp.push(el('p',ABOUT[sel],'dim'));
-    if(q?.c){const l=el('dl');[['Open',q.o],['Previous close',q.pc],['High that day',q.h],['Low that day',q.l]].forEach(([a,v])=>{const d=el('div');d.append(el('dt',a),el('dd',usd(v)));l.append(d)});sp.push(l,el('p','Open is the first price of that trading day. Previous close is the last price of the trading day before.','dim'))}
+    if(q?.denied&&q.c)sp.push(el('p','Finnhub doesn’t supply this price, so the page shows the newest one saved for it, with its date.','dim'));
+    else if(q?.c){const l=el('dl');[['Open',q.o],['Previous close',q.pc],['High that day',q.h],['Low that day',q.l]].forEach(([a,v])=>{const d=el('div');d.append(el('dt',a),el('dd',usd(v)));l.append(d)});sp.push(l,el('p','Open is the first price of that trading day. Previous close is the last price of the trading day before.','dim'))}
     const x=el('button','Remove '+sel);x.id='remove';x.onclick=()=>{if(change(syms.filter(y=>y!==sel)))draw()};sp.push(x);
   }
   $('spot').replaceChildren(...sp);
-  $('compare').replaceChildren(...syms.map(s=>{const p=quotes[s],o=past[s]?.m||{};return tr([pickStock(s,'row-'),p?.c?usd(p.c):'—',pc(p?.dp),pc(o['5DayPriceReturnDaily']),pc(o['13WeekPriceReturnDaily']),pc(o['52WeekPriceReturnDaily']),p?.c?when(p.t)+(p.old?' (not refreshed)':''):'—'])}));
+  $('compare').replaceChildren(...syms.map(s=>{const p=quotes[s],o=past[s]?.m||{};return tr([pickStock(s,'row-'),p?.c?usd(p.c):'—',pc(p?.dp),pc(o['5DayPriceReturnDaily']),pc(o['13WeekPriceReturnDaily']),pc(o['52WeekPriceReturnDaily']),p?.c?(p.denied?date(p.t):when(p.t))+(p.old?' (not refreshed)':''):'—'])}));
   $('rows').replaceChildren(...(sel?known(sel):[]).reverse().map(d=>tr([d.label,usd(d.p),(d.about?'about ':'')+date(d.t)])));
   chart();
   if(focus&&document.activeElement?.id!==focus)$(focus)?.focus({preventScroll:true});
@@ -172,7 +182,7 @@ function change(next){
 async function record(){
   if(!savedReady)return;
   for(const s of syms){
-    const q=quotes[s];if(!q?.c||q.old)continue;
+    const q=quotes[s];if(!q?.c||q.old||q.denied)continue;
     const k=dayKey(q.t),had=saved[s]?.[k];
     if(had&&(had[1]===q.c&&had[0]===q.t||Date.now()-(wrote[s]||0)<6e5))continue;
     wrote[s]=Date.now();
@@ -186,7 +196,7 @@ async function refresh(){
   if(first)await one(first);
   if(halt)rest.forEach(s=>{quotes[s]={err:'Not available right now.'}});else await Promise.all(rest.map(one));
   draw();
-  if(!halt)for(const s of [...syms])if(quotes[s]?.c&&(!past[s]||Date.now()-past[s].at>(past[s].err?36e5:432e5))){await getPast(s);draw()}
+  if(!halt)for(const s of [...syms])if(quotes[s]?.c&&!quotes[s].denied&&(!past[s]||Date.now()-past[s].at>(past[s].err?36e5:432e5))){await getPast(s);draw()}
   await record();busy=false;
   if(!halt&&syms.some(s=>!quotes[s]))refresh();  // added while loading
 }
@@ -213,7 +223,7 @@ use('db').then(d=>{
     const l=n.exists&&n.data().syms;if(pending||!Array.isArray(l)||l.join()===syms.join())return;
     syms=[...l];save('tickerSyms',syms);draw();refresh()},fail);
   db.collection('history').onSnapshot(n=>{
-    n.docs.forEach(h=>{saved[h.id]={...h.data().points}});
+    n.docs.forEach(h=>{saved[h.id]={...h.data().points}});if(syms.some(s=>quotes[s]?.denied))draw();
     if(!n.metadata.fromCache&&!savedReady){savedReady=true;draw();if(!busy)record()}},fail);
 });
 }</script></body></html>
