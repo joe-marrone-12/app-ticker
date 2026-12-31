@@ -53,8 +53,8 @@ dl{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}dt{color:va
 const $=i=>document.getElementById(i),SRV='Finnhub MCP',DAY=86400;
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-const NAMES={SCHB:'Schwab U.S. Broad Market ETF',AAPL:'Apple',MSFT:'Microsoft',COST:'Costco',KO:'Coca-Cola',KHC:'Kraft Heinz'};
-const ABOUT={SCHB:'One share of this fund holds small pieces of thousands of US companies.',AAPL:'Makes iPhones and computers, and sells services.',MSFT:'Makes Windows and Office, and runs a large cloud computing business.',COST:'Runs membership warehouse stores.',KO:'Sells drinks worldwide.',KHC:'Makes Heinz ketchup, Kraft, Oscar Mayer and Philadelphia cream cheese.'};
+const NAMES={SCHB:'Schwab U.S. Broad Market ETF',AAPL:'Apple',MSFT:'Microsoft',COST:'Costco',KO:'Coca-Cola',KHC:'Kraft Heinz',NFLX:'Netflix',TFC:'Truist Financial',SCHD:'Schwab U.S. Dividend Equity ETF',SWPPX:'Schwab S&P 500 Index Fund'};
+const ABOUT={SCHB:'One share of this fund holds small pieces of thousands of US companies.',AAPL:'Makes iPhones and computers, and sells services.',MSFT:'Makes Windows and Office, and runs a large cloud computing business.',COST:'Runs membership warehouse stores.',KO:'Sells drinks worldwide.',KHC:'Makes Heinz ketchup, Kraft, Oscar Mayer and Philadelphia cream cheese.',NFLX:'Runs the Netflix streaming service.',TFC:'A large US bank, based in North Carolina.',SCHD:'One share of this fund holds small pieces of about 100 US companies with a record of paying dividends.',SWPPX:'A mutual fund that follows the S&P 500, about 500 of the largest US companies. It gets one new price a day, after the market closes.'};
 let sel=load('tickerSel',''),range='1Y',syms=load('tickerSyms',['SCHB','AAPL','MSFT','COST','KO']),quotes={},past={},saved={},msg='',busy=false,halt=false,mcp,db=null,listReady=false,savedReady=false,pending=0,width=0;
 const wrote={};
 const usd=n=>n.toLocaleString('en-US',{style:'currency',currency:'USD'});
@@ -69,11 +69,13 @@ const WHY={needs_reauth:'Your Finnhub connection needs you to sign in again. Rec
 WHY.consent_required=WHY.not_in_manifest=WHY.approval_required;
 const STOP=['needs_reauth','server_not_connected','server_not_found','selection_required','approval_required','consent_required','not_in_manifest','blocked_by_policy','not_granted','capability_disabled','capability_removed','held_export'];
 async function one(s){
+  if(quotes[s]?.denied)return;  // repeated refusals could get the whole page slowed down
   try{
     const q=(await mcp.callTool(SRV,'quote',{symbol:s},{cache:false})).payload;
     if(typeof q?.c!=='number')throw Error('Unexpected answer');
     quotes[s]=q;
   }catch(e){
+    if(e?.code==='tool_error'&&/\b403\b|have access/.test(e.message+JSON.stringify(e.result??''))){quotes[s]={denied:true,err:'Your Finnhub plan doesn’t include prices for this one. Check its price in Schwab.'};return}
     msg=WHY[e?.code]||'Finnhub didn’t send every price. The page will try again in a minute.';
     if(STOP.includes(e?.code)){halt=true;if(!WHY[e.code])msg='Prices aren’t available on this page right now.'}
     quotes[s]=!halt&&quotes[s]?.c?{...quotes[s],old:true}:{err:'Not available right now.'};
